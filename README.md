@@ -16,6 +16,13 @@ NetInspect is a Swift Package for capturing requests made by explicitly configur
 - JSON export and optional batched telemetry
 - No third-party runtime dependencies
 
+## Screenshots
+
+<img src="docs/screenshots/network-events.png" alt="NetInspect monitor listing captured HTTP requests" width="280">
+<img src="docs/screenshots/request-detail.png" alt="NetInspect request detail showing an HTTP response" width="280">
+
+The [iOS demo](Examples/NetInspectDemo/README.md) shows captured requests in the Network tab. Tap a row to inspect the request and response.
+
 ## Requirements
 
 - Swift 5.9+
@@ -32,6 +39,8 @@ In Xcode, select **File > Add Package Dependencies…** and enter:
 ```text
 https://github.com/haduong825/NetInspect.git
 ```
+
+For the iOS quick start, add `NetInspectCore`, `NetInspectURLSession`, and `NetInspectUI` to your app target.
 
 Or add the repository to `Package.swift`:
 
@@ -57,52 +66,79 @@ Then add only the products your target uses:
 )
 ```
 
-This uses Swift Package Manager's semantic-version requirement, so package updates can be resolved from release tags instead of commit IDs.
+## Quick start on iOS
 
-## Quick start
-
-Start the recorder once during application launch:
+Create a SwiftUI iOS app, replace its generated app entry point with the example below, and run a Debug build. The app starts the recorder once and reuses one instrumented session.
 
 ```swift
+import Foundation
 import NetInspectCore
+import NetInspectUI
+import NetInspectURLSession
 import SwiftUI
 
 @main
 struct MyApp: App {
     init() {
         #if DEBUG
-        NetInspect.start(configuration: .init(redaction: .commonSecrets))
+        NetInspect.start(configuration: NetInspectConfiguration(redaction: .commonSecrets))
         #endif
     }
 
     var body: some Scene {
-        WindowGroup { ContentView() }
+        WindowGroup { InspectorDemoView() }
+    }
+}
+
+struct InspectorDemoView: View {
+    #if DEBUG
+    private static let session = NetInspectURLSession.makeSession()
+    #endif
+    @State private var status = "Ready"
+
+    var body: some View {
+        VStack(spacing: 16) {
+            Button("Send request") {
+                Task { await sendRequest() }
+            }
+            Text(status)
+
+            #if DEBUG
+            Button("Open Network Inspector") {
+                NetInspectUI.present()
+            }
+            #endif
+        }
+        .padding()
+    }
+
+    @MainActor
+    private func sendRequest() async {
+        #if DEBUG
+        let session = Self.session
+        #else
+        let session = URLSession.shared
+        #endif
+        let url = URL(string: "https://jsonplaceholder.typicode.com/posts/1")!
+        status = "Sending…"
+
+        do {
+            let (_, response) = try await session.data(from: url)
+            if let response = response as? HTTPURLResponse {
+                status = "HTTP \(response.statusCode)"
+            }
+        } catch {
+            status = error.localizedDescription
+        }
     }
 }
 ```
 
-Create requests with a NetInspect-enabled session:
+1. Tap **Send request** and wait for the HTTP status.
+2. Tap **Open Network Inspector**, choose **Network**, and select the request.
+3. Read the JSON in **Response body**. Collapse **Response headers** if they fill the screen.
 
-```swift
-import Foundation
-import NetInspectURLSession
-
-let session = NetInspectURLSession.makeSession()
-let url = URL(string: "https://example.com")!
-let (data, response) = try await session.data(from: url)
-```
-
-Present the monitor from SwiftUI:
-
-```swift
-import NetInspectUI
-
-Button("Open Network Inspector") {
-    NetInspectUI.present()
-}
-```
-
-`URLSession.shared` is not intercepted. Requests must use `NetInspectURLSession.makeSession()` or a configuration returned by `NetInspectURLSession.configuration(basedOn:)`.
+NetInspect captures requests from sessions you configure explicitly. To add capture to a custom `URLSessionConfiguration`, pass it to `NetInspectURLSession.configuration(basedOn:)` before creating the session. Use the [monitoring UI guide](docs/monitoring-ui.md) for UIKit and shake-to-present.
 
 ### Alamofire
 
@@ -116,10 +152,10 @@ let session = Session(
     configuration: NetInspectURLSession.configuration(basedOn: .default)
 )
 
-session.request("https://example.com")
+session.request("https://jsonplaceholder.typicode.com/posts/1")
     .validate()
-    .responseDecodable(of: ExampleResponse.self) { response in
-        // Handle the response as usual.
+    .responseData { response in
+        print(response.result)
     }
 ```
 
@@ -134,7 +170,7 @@ let session = Session(
 )
 ```
 
-Use this session instead of the global `AF` APIs. `AF` uses Alamofire's already-created shared session, so NetInspect cannot instrument it retroactively.
+Route calls through your configured `Session` to capture them in NetInspect.
 
 ## Products
 
